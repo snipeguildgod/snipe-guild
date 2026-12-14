@@ -2985,16 +2985,29 @@ $('tPause').addEventListener('click',function(){pauseGame();});
   joy.addEventListener('touchmove',function(e){e.preventDefault();for(var i=0;i<e.changedTouches.length;i++)if(e.changedTouches[i].identifier===joyId)joyMove(e.changedTouches[i]);},{passive:false});
   function joyEnd(e){for(var i=0;i<e.changedTouches.length;i++)if(e.changedTouches[i].identifier===joyId){joyId=null;TCH.mx=0;TCH.my=0;knob.style.transform='';}}
   joy.addEventListener('touchend',joyEnd);joy.addEventListener('touchcancel',joyEnd);
-  function hold(id,key,toggle){
-    var b=$(id);
-    b.addEventListener('touchstart',function(e){e.preventDefault();if(toggle)TCH[key]=!TCH[key];else TCH[key]=true;},{passive:false});
-    if(!toggle){var off=function(e){e.preventDefault();TCH[key]=false;};b.addEventListener('touchend',off,{passive:false});b.addEventListener('touchcancel',off,{passive:false});}
+  function hold(id,key,toggle,aim){
+    var b=$(id),aid=null,ax=0,ay=0;
+    b.addEventListener('touchstart',function(e){
+      e.preventDefault();if(toggle)TCH[key]=!TCH[key];else TCH[key]=true;
+      if(aim&&aid===null){var t=e.changedTouches[0];aid=t.identifier;ax=t.clientX;ay=t.clientY;}
+    },{passive:false});
+    if(aim)b.addEventListener('touchmove',function(e){
+      e.preventDefault();
+      for(var i=0;i<e.changedTouches.length;i++){var t=e.changedTouches[i];
+        if(t.identifier===aid&&G.state==='play'){look((t.clientX-ax)*1.4,(t.clientY-ay)*1.4);ax=t.clientX;ay=t.clientY;}}
+    },{passive:false});
+    var done=function(e){
+      e.preventDefault();
+      for(var i=0;i<e.changedTouches.length;i++)if(e.changedTouches[i].identifier===aid)aid=null;
+      if(!toggle)TCH[key]=false;
+    };
+    if(!toggle||aim){b.addEventListener('touchend',done,{passive:false});b.addEventListener('touchcancel',done,{passive:false});}
   }
-  hold('tJump','jump');hold('tFront','front');hold('tFire','fire');hold('tScope','scope',true);
+  hold('tJump','jump',false,true);hold('tFront','front');hold('tFire','fire',false,true);hold('tScope','scope',true);
   $('tChat').addEventListener('touchstart',function(e){e.preventDefault();if(G.state==='play'&&CO.on)chatOpen();},{passive:false});
   $('tWpn').addEventListener('touchstart',function(e){e.preventDefault();if(G.state==='play')swapWeapon();},{passive:false});
   cvs.addEventListener('touchstart',function(e){
-    e.preventDefault();var t=e.changedTouches[0];lookId=t.identifier;lx=t.clientX;ly=t.clientY;
+    e.preventDefault();var t=e.changedTouches[e.changedTouches.length-1];lookId=t.identifier;lx=t.clientX;ly=t.clientY;
   },{passive:false});
   cvs.addEventListener('touchmove',function(e){
     e.preventDefault();
@@ -3729,7 +3742,7 @@ show('menu');
 if(document.fonts&&document.fonts.load){document.fonts.load('700 20px Fredoka');}
 resize();
 requestAnimationFrame(loop);
-window.__sg={spawnWorm:spawnWorm,spawnHorde:spawnHorde,BR:BR,brTick:brTick,brHurt:brHurt,weaponThumb:weaponThumb,renderShop:renderShop,renderStore:renderStore,show:show,frame:function(dt){if(CO.on)coopTick(dt);update(dt);},get CO(){return CO;},hurtPlayer:function(d){hurtPlayer(d);},G:G,get RG(){return RG;},get SAFE(){return SAFE;},get safe(){return {inSafe:inSafe,use:safeUse,cd:safeCd};},get EB(){return EB;},startRound:startRound,swapWeapon:swapWeapon,K:K,get P(){return P;},get E(){return E;},get WG(){return WG;},get BOMBS(){return BOMBS;},get boxes(){return boxes;},get ladders(){return ladders;},get campT(){return campT;},startLevel:startLevel,update:update,spawnDrone:spawnDrone,spawnEnemy:spawnEnemy,rebuildPlayer:rebuildPlayer,renderLocker:renderLocker,damageEnemy:damageEnemy,shoot:shoot,setWeapon:setWeapon,beginClear:beginClear,setCam:function(y,p){camYaw=y;camPitch=p;},castWalls:castWalls,updateCamera:updateCamera,TCH:TCH,fx:fx,aimO:aimO,get PK(){return PK;},get yaw(){return camYaw;},get pitch(){return camPitch;},get wingsGot(){return wingsGot;},get HALF(){return HALF;},setDiff:setDiff,get D(){return D;},get BARR(){return BARR;},get PADS(){return PADS;},tipD:tipD,updateHUD:updateHUD};
+window.__sg={get yaw(){return camYaw;},spawnWorm:spawnWorm,spawnHorde:spawnHorde,BR:BR,brTick:brTick,brHurt:brHurt,weaponThumb:weaponThumb,renderShop:renderShop,renderStore:renderStore,show:show,frame:function(dt){if(CO.on)coopTick(dt);update(dt);},get CO(){return CO;},hurtPlayer:function(d){hurtPlayer(d);},G:G,get RG(){return RG;},get SAFE(){return SAFE;},get safe(){return {inSafe:inSafe,use:safeUse,cd:safeCd};},get EB(){return EB;},startRound:startRound,swapWeapon:swapWeapon,K:K,get P(){return P;},get E(){return E;},get WG(){return WG;},get BOMBS(){return BOMBS;},get boxes(){return boxes;},get ladders(){return ladders;},get campT(){return campT;},startLevel:startLevel,update:update,spawnDrone:spawnDrone,spawnEnemy:spawnEnemy,rebuildPlayer:rebuildPlayer,renderLocker:renderLocker,damageEnemy:damageEnemy,shoot:shoot,setWeapon:setWeapon,beginClear:beginClear,setCam:function(y,p){camYaw=y;camPitch=p;},castWalls:castWalls,updateCamera:updateCamera,TCH:TCH,fx:fx,aimO:aimO,get PK(){return PK;},get yaw(){return camYaw;},get pitch(){return camPitch;},get wingsGot(){return wingsGot;},get HALF(){return HALF;},setDiff:setDiff,get D(){return D;},get BARR(){return BARR;},get PADS(){return PADS;},tipD:tipD,updateHUD:updateHUD};
 })();
 
 (function(){

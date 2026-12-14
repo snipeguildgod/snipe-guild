@@ -2582,7 +2582,7 @@ function updateHUD(){
   $('hName').textContent=G.name;
   $('hCoin').textContent='Coins '+G.coins;
   $('hTimer').textContent=Math.min(RG.kills,RG.need)+' / '+RG.need;
-  $('hLevel').textContent='Round '+G.round+'  -  '+LEVELS[RG.map].name+'  -  '+D.name+(CO.on?'  -  CO-OP: '+(Object.keys(CO.RA).length+1)+' players'+(CO.guest?'':' (you host)'):'');
+  $('hLevel').textContent='Round '+G.round+'  -  '+LEVELS[RG.map].name+'  -  '+D.name+(CO.on?'  -  CO-OP: '+(Object.keys(CO.RA).length+1)+' players'+(CO.guest?' (in '+(CO.hostName||'Friend')+'\'s game)':' (you are the host)'):'');
   var tl=0;for(i=0;i<E.length;i++)if(E[i].kind==='tower'&&!E[i].dead)tl++;
   $('hGoal').textContent='Defeat enemies to clear the round'+(RG.boss?(tl?'  |  OR beat the Giant Robot (break its '+tl+' shield towers first)':'  |  OR beat the Giant Robot: its shield is down!'):'')+((wingsNeed&&!G.flight)?'  |  Golden wings '+wingsGot+' / '+wingsNeed+' (find them all to fly)':'')+(MS?'  |  Mission: '+MS.text+(MS.done?' - DONE!':' ('+Math.floor(MS.p)+'/'+MS.n+')'):'');
   var chips=[];
@@ -3076,10 +3076,18 @@ function coopPeers(){
   for(var i=0;i<ps.length;i++){var pr=ps[i].presence||{};if(pr.co===1&&typeof pr.jt==='number')out.push(ps[i]);}
   return out;
 }
+/* Host choice: if someone is already running a game (their presence carries w), follow the
+   oldest of THOSE, so a newcomer (or a device whose clock is off) never steals the game.
+   Only when nobody is hosting does the earliest joiner become host. If two pages ever both
+   host, both agree on the same winner and the other one switches to guest. */
+function coopOlder(a,b){return !b||a.presence.jt<b.presence.jt||(a.presence.jt===b.presence.jt&&a.peer<b.peer);}
 function coopPickHost(){
-  var ps=coopPeers(),best=null;
-  for(var i=0;i<ps.length;i++){var p=ps[i];if(!best||p.presence.jt<best.presence.jt||(p.presence.jt===best.presence.jt&&p.peer<best.peer))best=p;}
-  return best;
+  var ps=coopPeers(),best=null,bestH=null;
+  for(var i=0;i<ps.length;i++){var p=ps[i];
+    if(coopOlder(p,best))best=p;
+    if(p.presence.w&&typeof p.presence.w==='object'&&coopOlder(p,bestH))bestH=p;
+  }
+  return bestH||best;
 }
 function num(v,d){return typeof v==='number'&&isFinite(v)?v:d;}
 function coopStart(){
@@ -3096,7 +3104,7 @@ function coopStart(){
       });
       coopPresence();
       coopSay('Looking for players...');
-      setTimeout(coopBegin,2500);
+      setTimeout(coopBegin,3000);
     });
   }).catch(function(){coopSay('Could not connect to co-op. Try again in a moment.');CO.on=false;});
 }
@@ -3122,7 +3130,9 @@ function kindCode(e){
   if(e.kind==='drone')return 4;if(e.kind==='boss')return 5;if(e.kind==='tower')return 6;
   if(e.type==='robot')return e.jet?3:0;return e.ninja?2:1;
 }
-function r1(v){return Math.round(v*10)/10;}
+function r1(v){v=Math.round(v*10)/10;return isFinite(v)?v:0;}
+function fin(v){return typeof v==='number'&&!isFinite(v)?0:v;}
+function finArr(a){if(Array.isArray(a))for(var i=0;i<a.length;i++)a[i]=fin(a[i]);return a;}
 function coopPresence(){
   if(!CO.room)return;
   var me={co:1,ch:CO.chatMsg||null,jt:CO.jt,nm:String(G.name).slice(0,12),o:[G.shirt,G.hat,G.mask,G.pants,G.weapon,G.flight?1:0,G.wing],
@@ -3136,10 +3146,12 @@ function coopPresence(){
       bs.push([b.id,r1(bp.x),r1(bp.y),r1(bp.z),b.shur?1:(b.bomb?2:0),Math.round(b.dmg)]);}
     for(i=0;i<BOMBS.length&&bs.length<26;i++){var q=BOMBS[i];if(!q.id)q.id=++BID;bs.push([q.id,r1(q.x),r1(q.y),r1(q.z),3,Math.round(q.dmg)]);}
     me.w={r:G.round,ep:RG.ep||0,m:RG.map,n:RG.need,k:RG.kills,b:RG.boss?1:0,d:G.diff,mp:MS?Math.floor(MS.p):0,md:MS&&MS.done?1:0,e:es,x:bs};
+    me.w.e.forEach(finArr);me.w.x.forEach(finArr);['r','ep','m','n','k','mp'].forEach(function(q){me.w[q]=fin(me.w[q]);});
     var s=JSON.stringify(me);
     while(s.length>3900&&(me.w.x.length||me.w.e.length)){if(me.w.x.length)me.w.x.pop();else me.w.e.pop();s=JSON.stringify(me);}
   }else me.w=null;
-  CO.room.presence(me).catch(function(){});
+  finArr(me.p);
+  CO.room.presence(me).catch(function(){CO.presErr=(CO.presErr||0)+1;});
 }
 /* host: let each enemy chase whichever player is nearest */
 function coopSwap(e){
@@ -3348,6 +3360,12 @@ function coopTick(dt){
   var h=coopPickHost();
   if(h){
     var wasGuest=CO.guest;CO.guest=!h.sameTab;CO.hostPeer=h.peer;
+    CO.hostName=typeof h.presence.nm==='string'?h.presence.nm.slice(0,12):'Friend';
+    if(!wasGuest&&CO.guest){
+      /* we were running our own copy of the game: drop it and show the real host's enemies */
+      clearDynamic();CO.lastR=0;CO.lastEp=undefined;CO.BM={};
+      popText('Joined '+CO.hostName+'\'s game. Same enemies on both screens now!','#7ad7ff');
+    }
     if(wasGuest&&!CO.guest){
       for(var i=0;i<E.length;i++)if(E[i].mirror){E[i].dead=true;scene.remove(E[i].root);}
       for(var b in CO.BM){scene.remove(CO.BM[b]);}CO.BM={};
@@ -3363,7 +3381,8 @@ function coopTick(dt){
     if(allOut){CO.allT=(CO.allT||0)+dt;if(CO.allT>2.5){var ep2=(RG.ep||0)+1;startRound();RG.ep=ep2;showBanner('EVERYONE WAS OUT!','Round '+G.round+' starts again');}}
     else CO.allT=0;
   }
-  coopPresence();
+  CO.pt=(CO.pt||0)+dt;
+  if(CO.pt>=0.05){CO.pt=0;coopPresence();}
 }
 
 /* ---------- battle royale (room capability) ----------

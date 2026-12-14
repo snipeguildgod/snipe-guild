@@ -357,7 +357,7 @@ details.more[open]{gap:12px}
     <button class="btn small alt" id="fs" type="button">Fullscreen</button>
     <button class="btn small" id="snd" type="button" aria-pressed="true">Sound on</button>
   </div>
-  <p class="hint">Move: W A S D. Look: mouse (click the game once to lock the mouse; if it will not lock, hold the button and drag). Shoot or swing: click or F. Jump: Space. Fly (after you find the wings): press Space again in the air and hold it, Shift to hover. Scope: hold right-click or Q. With a knife or sword, right-click or Q is BLOCK: it stops shurikens. Swap between your gun and your blade: E. Hold V to see your character from the front and show off your mask (on a phone, hold the Me button). In co-op, press C to chat with your partner. Pick any weapon: number keys or the mouse wheel. Each round you must defeat a number of enemies (10 to 30, and 100 on every 10th round). The green dome is a SAFE ZONE: nothing can hurt you inside, but only for 10 seconds, then it needs 20 seconds to recharge. Climb a ladder: walk into it and hold W. Enemies can climb ladders too, and robots with jetpacks fly up after you for about 5 seconds. When you fly, drones shoot bombs straight at you. Watch the red rings on the ground, they show where bombs will land. Blue energy walls stop enemy bullets but let yours through, green pads bounce you up, and the round radar shows enemies (red), drones (orange), wings (gold) and pick-ups (green). On a phone: left stick to move, drag the screen to look. Head shots do double damage. From round 3, watch the ground: giant worms burrow under you, a warning shows, then they burst out and bite. Shoot them like any enemy. Stay on a rooftop for more than 10 seconds and a huge horde surrounds the building!</p>
+  <p class="hint">Move: W A S D. Look: mouse (click the game once to lock the mouse; if it will not lock, hold the button and drag). Shoot or swing: click or F. Jump: Space. Fly (after you find the wings): press Space again in the air and hold it, Shift to hover. Scope: hold right-click or Q. With a knife or sword, right-click or Q is BLOCK: it stops shurikens. Swap between your gun and your blade: E. Hold V to see your character from the front and show off your mask (on a phone, hold the Me button). In co-op, press C to chat with your partner. Pick any weapon: number keys or the mouse wheel. Each round you must defeat a number of enemies (10 to 30, and 100 on every 10th round). The green dome is a SAFE ZONE: nothing can hurt you inside, but only for 10 seconds, then it needs 20 seconds to recharge. Climb a ladder: walk into it and hold W. Enemies can climb ladders too, and robots with jetpacks fly up after you for about 5 seconds. When you fly, drones shoot bombs straight at you. Watch the red rings on the ground, they show where bombs will land. Blue energy walls stop enemy bullets but let yours through, green pads bounce you up, and the round radar shows enemies (red), drones (orange), wings (gold) and pick-ups (green). On a phone: left stick to move, drag the screen to look. Head shots do double damage. Every round, watch the ground: giant worms burrow under you, a warning shows, then they burst out and bite. Shoot them like any enemy. Stay on a rooftop for more than 10 seconds and a huge horde surrounds the building!</p>
 </div>
 
 <div id="rot" hidden><div>Turn your phone sideways to play</div><small>Lock rotation off if it will not turn. The game is paused until you do.</small></div>
@@ -1332,7 +1332,7 @@ function newRun(){
   pm.rotation.set(0,0,0);pm.visible=true;
   P={x:0,y:0,z:6,vy:0,onGround:true,climbing:false,hp:maxHp(),fireT:0,walk:0,dead:false,moving:false,fuel:fuelMax(),flying:false,flyArmed:false,prevSpace:false,jb:0,coy:0,shT:D.spawnShield,shHp:9999};
   if(CO){CO.out=false;CO.revive=0;CO.respawn=0;CO.allT=0;}
-  fx.speed=0;fx.slow=0;campT=0;campWarn=false;hordeT=0;hordeCd=0;hordeWarn=false;wormT=rnd(12,18);wingsGot=0;wingsNeed=0;droneT=rnd(6,9);inSafe=false;safeUse=0;safeCd=0;
+  fx.speed=0;fx.slow=0;campT=0;campWarn=false;hordeT=0;hordeCd=0;hordeWarn=false;wormT=rnd(3,5);wingsGot=0;wingsNeed=0;droneT=rnd(6,9);inSafe=false;safeUse=0;safeCd=0;
   introT=2.6;spawnT=3;endT=0;bonus=0;hurtT=0;newWeapon=null;sinceHurt=9;hitDirT=0;shHit=0;tipD.lx=0;tipD.lz=6;tipD.ly=Math.PI;
   camYaw=Math.PI;camPitch=-0.12;
   if(!G.flight&&G.state!=='menu'){spawnWings(3);wingsNeed=WG.length;}
@@ -1346,7 +1346,7 @@ var MISSIONS=[
   {k:'robot',t:'Defeat {n} robots',n:function(r){return 4+Math.floor(r/2);}},
   {k:'pick',t:'Grab {n} pick-ups dropped by enemies',n:function(r){return 2+Math.floor(r/4);}},
   {k:'nohit',t:'Go {n} seconds without being hit',n:function(r){return Math.min(60,20+r*2);}},
-  {k:'worm',t:'Defeat a giant worm',n:function(){return 1;},minR:3}
+  {k:'worm',t:'Defeat a giant worm',n:function(){return 1;},minR:1}
 ];
 var MS=null;
 function msFor(r){
@@ -1562,11 +1562,11 @@ function makeWormModel(){
   return {g:g,segs:segs,head:hd,locks:locks};
 }
 function spawnWorm(){
-  var a=Math.random()*Math.PI*2,rad=rnd(24,38);
+  var a=Math.random()*Math.PI*2,rad=rnd(14,26);
   var x=clamp(P.x+Math.cos(a)*rad,-HALF+4,HALF-4),z=clamp(P.z+Math.sin(a)*rad,-HALF+4,HALF-4);
   var m=makeWormModel();m.g.visible=false;m.g.position.y=-11;
   var hp=(200+G.level*20)*D.hp;
-  var e=addEnemy({kind:'worm',type:'worm',x:x,y:0,z:z,vy:0,hp:hp,speed:15,coin:30,hw:1.7,hh:11,hy0:-11,headY:9,mscale:1,dmg:26+G.level*2,st:'under',t:rnd(4,6),bt:0,under:true,puff:0},m,12.6,3.0);
+  var e=addEnemy({kind:'worm',type:'worm',x:x,y:0,z:z,vy:0,hp:hp,speed:15,coin:30,hw:1.7,hh:11,hy0:-11,headY:9,mscale:1,dmg:26+G.level*2,st:'under',t:rnd(2,3),bt:0,under:true,puff:0},m,12.6,3.0);
   e.bg=e.root.children[1];e.bg.visible=false;e.fill.visible=false;
   e.mound=new THREE.Mesh(new THREE.CylinderGeometry(2.0,3.2,0.35,16),new THREE.MeshBasicMaterial({color:0x5a3a24}));
   e.mound.position.y=0.12;e.root.add(e.mound);
@@ -1584,7 +1584,8 @@ function updateWorm(e,dt){
     e.puff-=dt;if(e.puff<=0){e.puff=0.25;burst(e.x,0.3,e.z,DIRT,2);}
     if(e.t<=0){
       var blocked=false;for(i=0;i<boxes.length&&!blocked;i++)if(overlaps(boxes[i],P.x,0,P.z,2.6,3))blocked=true;
-      if(P.y>2.6||P.dead||inSafe||blocked){e.t=0.8;}
+      if(P.dead||inSafe){e.t=0.8;}
+      else if(P.y>2.6||blocked){e.st='rise';e.t=0.5;e.under=false;g.visible=true;e.bg.visible=true;e.fill.visible=true;e.mound.visible=false;burst(e.x,0.5,e.z,DIRT.concat([0xd98a78]),26);beep(80,.5,'sawtooth',.1);wormScreech();popText('A GIANT WORM!','#ffb3a0');}
       else{e.st='warn';e.t=1.1;e.tx=P.x;e.tz=P.z;popText('SOMETHING IS UNDER YOU! RUN!','#ff7a59');beep(90,.5,'sawtooth',.08);}
     }
   }else if(e.st==='warn'){
@@ -2326,7 +2327,7 @@ function update(dt){
       if(E[i].kind==='drone')drones++;else if(E[i].kind==='ground')alive++;else if(E[i].kind==='worm')worms++;
     }
     wormT-=edt;
-    if(wormT<=0){if(!CO.on&&!RG.boss&&G.round>=3&&worms<(G.round>=8?2:1))spawnWorm();wormT=rnd(26,40);}
+    if(wormT<=0){if(!CO.on&&worms<(RG.boss?2:(G.round>=8?4:(G.round>=4?3:2))))spawnWorm();wormT=rnd(8,14);}
     if(P.y>2.6&&P.onGround&&!P.climbing&&!P.dead)hordeT+=dt;else hordeT=Math.max(0,hordeT-dt*2);
     hordeCd=Math.max(0,hordeCd-dt);
     if(hordeT>5&&!hordeWarn){hordeWarn=true;popText('GET OFF THE ROOF! A HORDE IS COMING!','#ff4d4d');beep(150,.4,'sawtooth',.08);}

@@ -15,6 +15,16 @@
    newcomers; after that players connect straight to each other. Nothing is stored anywhere. */
 (function(){
   var cfg=window.__PEER_CFG||{};
+  /* Relay servers (Metered Open Relay, free plan). Players in different houses usually can't connect straight to
+     each other, so their connection goes through this relay instead. Same-Wi-Fi players still connect directly. */
+  if(!cfg.config){var tu='31975493046425ee096f8aa5',tc='i8MODdugXh05tiY1';cfg.config={iceServers:[
+    {urls:'stun:stun.l.google.com:19302'},
+    {urls:'stun:stun.relay.metered.ca:80'},
+    {urls:'turn:standard.relay.metered.ca:80',username:tu,credential:tc},
+    {urls:'turn:standard.relay.metered.ca:80?transport=tcp',username:tu,credential:tc},
+    {urls:'turn:standard.relay.metered.ca:443',username:tu,credential:tc},
+    {urls:'turns:standard.relay.metered.ca:443?transport=tcp',username:tu,credential:tc}
+  ]};}
   var code=(location.hash.match(/room=([a-z0-9]{4,12})/i)||[])[1];
   if(!code)code='main';
   code=code.toLowerCase();
@@ -110,6 +120,7 @@
       },
       onPeers:function(){return function(){};},
       connected:function(){return live;},
+      meshFailed:function(){return started&&!isHub&&!Object.keys(conns).length;},
       onConnection:function(f){connCbs.push(f);try{f(live);}catch(e){}return function(){var i=connCbs.indexOf(f);if(i>=0)connCbs.splice(i,1);};},
       leave:function(){r.mine=null;all({k:'p',r:name,p:{}});delete rooms[name];return Promise.resolve();}
     };
@@ -3211,6 +3222,7 @@ function coopRejoin(){
 }
 function coopBegin(){
   if(!CO.on)return;
+  if(CO.room&&CO.room.meshFailed&&CO.room.meshFailed()){coopLeave();coopSay('Could not reach the other players in this room. Make sure everyone opened the exact same link, then close the game and open the link again.');return;}
   var h=coopPickHost();
   CO.hostPeer=h?h.peer:null;
   CO.guest=!!(h&&!h.sameTab);
@@ -3609,7 +3621,7 @@ function brLobbyUI(force){
   brLast=key;
   var box=$('brList');box.innerHTML='';
   names.forEach(function(n){var r=document.createElement('div');r.className='row';r.innerHTML='<div><b></b></div>';r.querySelector('b').textContent=n;box.appendChild(r);});
-  $('brInfo').textContent=busy?'A match is in progress. Wait for it to end, then you can join the next one.':(names.length<2?'You are the only one here. Friends who open the link and press Battle Royale will show up below. You can also start a practice match now, with robots only.':names.length+' players are here. Anyone can start the match.');
+  $('brInfo').textContent=busy?'A match is in progress. Wait for it to end, then you can join the next one.':(names.length<2&&BR.room&&BR.room.meshFailed&&BR.room.meshFailed())?'Could not reach the other players in this room. Make sure everyone opened the exact same link, then close the game and open the link again. You can still start a practice match with robots.':(names.length<2?'You are the only one here. Friends who open the link and press Battle Royale will show up below. You can also start a practice match now, with robots only.':names.length+' players are here. Anyone can start the match.');
   if(BR.err==='not_granted'||BR.err==='not_permitted'||BR.err==='revoked')$('brInfo').textContent='This account is not allowed into the shared room, so you cannot see other players. Ask CJ to invite your Claude account from the Share menu (Contributor access or higher), then open the game again.';
   else if(!conn&&names.length<2&&Date.now()-(BR.jt||0)>4000)$('brInfo').textContent='Not connected to other players yet. Check your internet. Friends must open the exact same link, with the same room code at the end.';
   $('brStart').disabled=busy;

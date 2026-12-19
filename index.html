@@ -185,13 +185,15 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
 /* Touch controls (phones and tablets only) */
 .touch{position:absolute;inset:0;pointer-events:none}
 .touch>*{pointer-events:auto;touch-action:none}
-.joy{position:absolute;left:3%;bottom:6%;width:26cqh;height:26cqh;max-width:150px;max-height:150px;border-radius:50%;background:rgba(255,255,255,.12);border:2px solid rgba(255,255,255,.35)}
-.joy i{position:absolute;left:50%;top:50%;width:42%;height:42%;margin:-21% 0 0 -21%;border-radius:50%;background:rgba(255,255,255,.5)}
-.tb{position:absolute;display:grid;place-items:center;border-radius:50%;background:rgba(255,255,255,.18);border:2px solid rgba(255,255,255,.45);color:#fff;font-weight:700;font-size:14px;width:20cqh;height:20cqh;max-width:84px;max-height:84px;user-select:none;-webkit-user-select:none}
-.tb.fire{right:4%;bottom:12%;background:rgba(255,77,77,.4)}
+.joy{position:absolute;left:3%;bottom:6%;width:26cqh;height:26cqh;max-width:150px;max-height:150px;border-radius:50%;background:rgba(0,0,0,.45);border:2px solid rgba(255,255,255,.6)}
+.joy i{position:absolute;left:50%;top:50%;width:42%;height:42%;margin:-21% 0 0 -21%;border-radius:50%;box-sizing:border-box;background:rgba(12,12,16,.9);border:2px solid rgba(255,255,255,.75)}
+.tb{position:absolute;display:grid;place-items:center;border-radius:50%;background:rgba(10,10,14,.75);border:2px solid rgba(255,255,255,.75);color:#fff;font-weight:700;font-size:14px;width:20cqh;height:20cqh;max-width:84px;max-height:84px;user-select:none;-webkit-user-select:none}
+.tb.fire{right:4%;bottom:12%;background:rgba(105,10,10,.85);border-color:#ff7070}
 .tb.jump{right:20%;bottom:6%}
 .tb.scp{right:14%;bottom:34%}
-.tb.nade{right:4%;bottom:39%;width:17cqh;height:17cqh;background:rgba(90,150,60,.45)}
+.tb.scp.on{background:rgba(120,85,0,.9);border-color:#ffc83d}
+.tb.scp.blk{background:rgba(15,40,95,.9);border-color:#8ec5ff}
+.tb.nade{right:4%;bottom:39%;width:17cqh;height:17cqh;background:rgba(25,58,18,.85);border-color:#8fd16a}
 
 /* Panels */
 .ui{
@@ -415,7 +417,7 @@ details.more[open]{gap:12px}
       <span><b>Climb:</b> crate steps and ladders. Hiding up high is risky: enemies climb after you, robots fly up with jetpacks, and drones fire bombs.</span>
       <span><b>Ninjas</b> throw shurikens. They are slow, so dodge them or block them with your knife or sword.</span>
       <span><b>Co-op:</b> open this game on two devices signed in to Claude and press Co-op on both. The first one in hosts. You team up against the same robots and share the kill count. If your partner gets knocked out, you have 15 seconds to stand next to them and hold R for 3 seconds to revive them (on a phone, just stand next to them). If nobody revives you in time, you are out until the next round. If everyone is out, the round starts again.</span>
-      <span><b>On a phone or iPad:</b> an iPad works in either direction, a phone should be sideways. Left stick moves, drag the right side to look. Buttons: Fire, Jump, Scope, Swap (gun or blade), Me (see your front) and II to pause.</span>
+      <span><b>On a phone or iPad:</b> an iPad works in either direction, a phone should be sideways. Left stick moves, drag the right side to look. Buttons: Fire, Jump, Scope (tap to zoom in, tap again to zoom out; with a knife or sword it turns into Block, hold it to stop shurikens), Swap (gun or blade), Nade, Me (see your front) and II to pause.</span>
       <span><b>Battle Royale:</b> open the same link on every phone or computer and press Battle Royale. Everyone is maxed out. Race to 10, 15 or 20 knock-outs against everyone with the link. Use the minigun or the super hammer that launches players away, and grab power-ups.</span>
       <span><b>Safe zone:</b> the green dome keeps you safe for 10 seconds, then you must wait 20 seconds to use it again.</span>
       <span><b>Pick-ups:</b> speed, health, slow motion, a force field, and your pet.</span>
@@ -1790,7 +1792,7 @@ function damageEnemy(e,amt,head){
 function setWeapon(k){
   if(BR.on)return;
   if(!k||!G.own[k]||G.weapon===k)return;
-  G.weapon=k;if(WEAPONS[k].melee)G.lastMelee=k;else G.lastGun=k;if(P)P.fireT=Math.max(P.fireT,0.15);
+  G.weapon=k;TCH.scope=false;if(WEAPONS[k].melee)G.lastMelee=k;else G.lastGun=k;if(P)P.fireT=Math.max(P.fireT,0.15);
   rebuildPlayer();popText(WEAPONS[k].name,'#ffffff');beep(500,.06,'triangle',.04);saveGame();
 }
 function swapWeapon(){
@@ -2638,6 +2640,8 @@ function menuCamera(){
 var lastChips='';
 function fmt(t){var s=Math.ceil(t);return Math.floor(s/60)+':'+('0'+(s%60)).slice(-2);}
 function updateHUD(){
+  var sb=$('tScope'),sw=WEAPONS[G.weapon],sm=!!(sw&&sw.melee),sl=sm?'Block':'Scope';
+  if(sb){if(sb.textContent!==sl)sb.textContent=sl;sb.classList.toggle('blk',sm);sb.classList.toggle('on',!sm&&!!TCH.scope);}
   var hudOn=G.state==='play'||G.state==='clear'||G.state==='dead';
   $('hud').hidden=!hudOn;
   if(!hudOn)return;
@@ -3112,7 +3116,15 @@ $('tPause').addEventListener('click',function(){pauseGame();});
     };
     if(!toggle||aim){b.addEventListener('touchend',done,{passive:false});b.addEventListener('touchcancel',done,{passive:false});}
   }
-  hold('tJump','jump',false,true);hold('tFront','front');hold('tFire','fire',false,true);hold('tScope','scope',true);
+  hold('tJump','jump',false,true);hold('tFront','front');hold('tFire','fire',false,true);
+  /* Scope button: with a gun, tap to zoom in and tap again to zoom out. With a knife or sword it turns into
+     a Block button: hold it to block, let go to stop. A blade never zooms. */
+  (function(){var b=$('tScope'),bid=null;
+    b.addEventListener('touchstart',function(e){e.preventDefault();var w=WEAPONS[G.weapon];
+      if(w&&w.melee){TCH.scope=true;bid=e.changedTouches[0].identifier;}else TCH.scope=!TCH.scope;},{passive:false});
+    var up=function(e){e.preventDefault();for(var i=0;i<e.changedTouches.length;i++)if(e.changedTouches[i].identifier===bid){bid=null;var w=WEAPONS[G.weapon];if(w&&w.melee)TCH.scope=false;}};
+    b.addEventListener('touchend',up,{passive:false});b.addEventListener('touchcancel',up,{passive:false});
+  })();
   $('tChat').addEventListener('touchstart',function(e){e.preventDefault();if(G.state==='play'&&CO.on)chatOpen();},{passive:false});
   $('tWpn').addEventListener('touchstart',function(e){e.preventDefault();if(G.state==='play')swapWeapon();},{passive:false});
   $('tNade').addEventListener('touchstart',function(e){e.preventDefault();if(G.state==='play')throwNade();},{passive:false});
@@ -3683,7 +3695,7 @@ function brLeader(){
 }
 function brSwap(){
   if(BR.over||BR.launch)return;
-  BR.wp=BR.wp==='gun'?'hammer':'gun';
+  TCH.scope=false;BR.wp=BR.wp==='gun'?'hammer':'gun';
   G.weapon=BR.wp==='gun'?'minigun':'greatsword';
   rebuildPlayer();if(!BR.alive)pm.rotation.x=1.5;
   P.fireT=Math.max(P.fireT,0.2);popText(BR.wp==='gun'?'MINIGUN':'SUPER HAMMER','#ffffff');beep(500,.06,'triangle',.04);

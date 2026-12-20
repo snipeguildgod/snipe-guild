@@ -37,8 +37,11 @@
   function all(m){for(var k in conns)send(conns[k],m);}
   function hello(c){var pr={};for(var n in rooms)if(rooms[n].mine)pr[n]=rooms[n].mine;send(c,{k:'hi',id:myId,known:Object.keys(conns),pr:pr});}
   function addConn(c,id){
-    if(conns[id]&&conns[id]!==c&&conns[id].open){try{c.close();}catch(e){}return;}
+    /* The newest link from a player wins. An older one is almost always left over from a network change (like a phone
+       leaving Wi-Fi): keeping it and hanging up on the new one made players flash in and out of the room. */
+    var old=conns[id];
     conns[id]=c;setLive(true);
+    if(old&&old!==c){try{old.close();}catch(e){}}
     all({k:'new',id:id});
   }
   function dropConn(id,c){
@@ -102,6 +105,16 @@
         }
       });
       setInterval(function(){if(peer&&!isHub&&!conns[hubId]&&peer.open)learn(hubId);},6000);
+      /* Clear out dead links: when a player's connection fails or stays cut off for 8 seconds, drop it, so nobody
+         shows up in the room after they have gone, and a player who comes back gets a fresh link. */
+      setInterval(function(){
+        var now=Date.now();
+        for(var id in conns){
+          var c=conns[id],pc=c&&c.peerConnection,st=(pc&&pc.iceConnectionState)||'';
+          if(st==='disconnected'){if(!c.__dis)c.__dis=now;}else c.__dis=0;
+          if(st==='failed'||st==='closed'||(c.__dis&&now-c.__dis>8000)){dropConn(id,c);try{c.close();}catch(e){}}
+        }
+      },2000);
     });
     return openP;
   }
@@ -3623,7 +3636,7 @@ function brLobbyUI(force){
   names.forEach(function(n){var r=document.createElement('div');r.className='row';r.innerHTML='<div><b></b></div>';r.querySelector('b').textContent=n;box.appendChild(r);});
   $('brInfo').textContent=busy?'A match is in progress. Wait for it to end, then you can join the next one.':(names.length<2&&BR.room&&BR.room.meshFailed&&BR.room.meshFailed())?'Could not reach the other players in this room. Make sure everyone opened the exact same link, then close the game and open the link again. You can still start a practice match with robots.':(names.length<2?'You are the only one here. Friends who open the link and press Battle Royale will show up below. You can also start a practice match now, with robots only.':names.length+' players are here. Anyone can start the match.');
   if(BR.err==='not_granted'||BR.err==='not_permitted'||BR.err==='revoked')$('brInfo').textContent='This account is not allowed into the shared room, so you cannot see other players. Ask CJ to invite your Claude account from the Share menu (Contributor access or higher), then open the game again.';
-  else if(!conn&&names.length<2&&Date.now()-(BR.jt||0)>4000)$('brInfo').textContent='Not connected to other players yet. Check your internet. Friends must open the exact same link, with the same room code at the end.';
+  else if(!conn&&names.length<2&&Date.now()-(BR.jt||0)>4000)$('brInfo').textContent='Not connected to other players yet. Check your internet. Friends must open the exact same link, with the same room code at the end. (Game version 12-19c)';
   $('brStart').disabled=busy;
 }
 function brApply(){

@@ -67,7 +67,7 @@ section,#new{padding:26px 0 6px;scroll-margin-top:64px}#new{padding-top:10px}sec
 
 <section id="add" hidden><div class="in">
 <h2>Add a voice</h2>
-<p>You need 8 to 15 seconds of one person talking, in a quiet room, with no music. Talk the way you want your content to sound: the clone copies the energy too. You can read this:</p>
+<p>The recording decides how good the clone is. Pick a small room with carpet, a bed or clothes in it, or sit in a parked car. Turn off fans and TV. Hold the phone about a hand's width from your mouth and talk for 12 to 15 seconds in one steady tone, the way you want your content to sound. You can read this:</p>
 <p id="script">“Alright, real quick, let me tell you what I've been working on. It took a while, a lot of late nights, but it finally came together. Honestly? I'm proud of this one. Stick around and I'll show you how it works.”</p>
 <div class="row">
 <button id="rec">Record my voice</button>
@@ -89,7 +89,7 @@ section,#new{padding:26px 0 6px;scroll-margin-top:64px}#new{padding-top:10px}sec
 <h2 id="ask" style="overflow-wrap:anywhere">Type what it should say</h2>
 <textarea id="text" rows="6" aria-label="Words to say" placeholder="Type or paste your script here."></textarea>
 <div class="row">
-<label>Delivery<select id="mood"><option value="0.4">Steady</option><option value="0.7" selected>Natural</option><option value="0.95">More lively</option></select></label>
+<label>Delivery<select id="mood"><option value="0.3">Steady</option><option value="0.5" selected>Natural</option><option value="0.8">More lively</option></select></label>
 <label>Quality<select id="qual"><option value="1" selected>Fast</option><option value="4">Finer, slower</option></select></label>
 </div>
 <button id="go" style="width:100%;min-height:56px;font-size:19px">Make the audio</button>
@@ -110,10 +110,11 @@ footer{padding:26px 0 40px}footer .in>*+*{margin-top:10px}
 
 <footer><div class="in">
 <p class="note">The cloning runs on your phone. No voice service, no credits. The first run downloads about 150 MB, so use Wi-Fi. <span id="vw">Voices are saved privately with this page;</span> <span id="where">saved audio stays on this device only, so download anything you can't lose. To send or share a clip, download the MP3 and share it from your phone's files.</span></p>
-<p class="note">Voice engine: <a href="https://huggingface.co/kyutai/pocket-tts" style="color:inherit">Pocket TTS by Kyutai</a> (CC BY 4.0), compressed for phones and trimmed to a shorter memory. English only.</p>
+<p class="note">Voice engine: <a href="https://huggingface.co/kyutai/pocket-tts" style="color:inherit">Pocket TTS by Kyutai</a> (CC BY 4.0), compressed for phones and trimmed to a shorter memory. Noise cleanup: DeepFilterNet3. English only.</p>
 </div></footer>
 
 <script type="module">
+import { resample, clarity, level } from "./engine/sound.js?v=3";
 const web = !globalThis.claude; // true when this runs as an ordinary website instead of inside Claude
 const $ = id => document.getElementById(id), SR = 24000, MAX = 15;
 const say = (t, p) => { $("stat").textContent = t; $("bar").hidden = p == null; if (p != null) $("bar").firstChild.style.width = Math.round(p * 100) + "%"; };
@@ -183,13 +184,14 @@ function call(job, payload) {
   // Learning a voice gets its own short-lived worker, so its memory is handed back before speaking starts.
   const who = job === "encode" ? "learn" : "speak", wait = {};
   const c = crew[who] ||= (() => {
-    const w = new Worker(new URL("./engine/worker.js", document.baseURI), { type: "module" }), me = { w, wait };
+    const w = new Worker(new URL("./engine/worker.js?v=3", document.baseURI), { type: "module" }), me = { w, wait };
     const quit = msg => { for (const k in wait) { wait[k][1](new Error(msg)); delete wait[k]; } w.terminate(); delete crew[who]; };
     me.quit = quit;
     w.onmessage = ({ data: m }) => {
       if (m.type === "load") say(`${who === "learn" ? "Loading the voice reader" : "Loading the voice engine"}: ${mb(m.done)} of ${mb(m.total)} MB`, m.done / m.total);
+      else if (m.type === "clean") say("Cleaning up background noise…", 0.05);
       else if (m.type === "learn") say("Learning the voice…", m.part);
-      else if (m.type === "speak") say("Making your audio. Keep this page open.", m.part);
+      else if (m.type === "speak") say(m.again ? "That line drifted, so I'm redoing it…" : "Making your audio. Keep this page open.", m.part);
       else if (wait[m.id]) { const [ok, no] = wait[m.id]; delete wait[m.id]; m.error ? no(new Error(m.error)) : ok(m.ok); if (who === "learn") quit("done"); }
     };
     w.onerror = e => { e.preventDefault?.(); quit(e.message || "the voice engine could not start"); };
@@ -231,20 +233,6 @@ function readWav(buf) {
   }
   return null;
 }
-// Windowed-sinc resampling to 24 kHz, so nothing depends on the phone's own rate conversion.
-function resample(a, from) {
-  if (from === SR) return a;
-  const k = SR / from, cut = Math.min(1, k) * 0.95, W = Math.ceil(12 / cut), out = new Float32Array(Math.floor(a.length * k));
-  for (let i = 0; i < out.length; i++) {
-    const t = i / k, m = Math.floor(t); let s = 0, g = 0;
-    for (let j = Math.max(0, m - W + 1); j <= Math.min(a.length - 1, m + W); j++) {
-      const x = t - j, y = Math.PI * x * cut, w = (x ? Math.sin(y) / y : 1) * (0.5 + 0.5 * Math.cos(Math.PI * x / (W + 1)));
-      s += a[j] * w; g += w;
-    }
-    out[i] = s / g;
-  }
-  return out;
-}
 // Cuts dead air at both ends and squeezes long gaps, so the sample is all voice.
 function tidy(a) {
   const w = SR / 50, n = Math.floor(a.length / w), e = [];
@@ -253,15 +241,11 @@ function tidy(a) {
   const keep = []; let quiet = 99;
   for (let i = 0; i < n; i++) { quiet = on[i] ? 0 : quiet + 1; if (quiet < 18 || on.slice(i, i + 6).some(Boolean)) keep.push(i); }
   const out = new Float32Array(keep.length * w);
-  keep.forEach((i, k) => out.set(a.subarray(i * w, (i + 1) * w), k * w));
+  keep.forEach((i, k) => {
+    out.set(a.subarray(i * w, (i + 1) * w), k * w);
+    if (k && keep[k - 1] !== i - 1) for (let n = 0; n < 120; n++) { out[k * w + n] *= n / 120; out[k * w - 1 - n] *= n / 120; } // no clicks where a gap was cut
+  });
   return out;
-}
-function level(a, rms, ceil) {
-  let s = 0, p = 0, n = 0;
-  for (const x of a) { const v = Math.abs(x); if (v > 0.004) { s += x * x; n++; } if (v > p) p = v; }
-  if (!n) return a;
-  const g = Math.min(rms / Math.sqrt(s / n), ceil / p);
-  return a.map(x => x * g);
 }
 function wav(a) {
   const b = new DataView(new ArrayBuffer(44 + a.length * 2)), t = (o, s) => [...s].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
@@ -278,6 +262,14 @@ async function mp3(blob) {
 const secs = a => a.length / SR;
 
 /* ---------- add a voice ---------- */
+function grade(a) {
+  let hot = 0; for (const x of a) if (Math.abs(x) > 0.985) hot++;
+  const c = clarity(a);
+  if (hot > a.length * 0.0005) return ["Too loud.", "It's distorting. Hold the phone a bit farther away and record again."];
+  if (c < 24) return ["Noisy.", "There's a lot of background noise. I'll clean it, but a quieter spot will sound much better."];
+  if (c < 38) return ["Some noise.", "There's a little background noise. I'll clean it up."];
+  return ["Clean.", "Nice and clean."];
+}
 const total = () => clips.reduce((t, c) => t + secs(c.audio), 0);
 function clipUI() {
   $("clips").replaceChildren(...clips.map(c => {
@@ -289,7 +281,7 @@ function clipUI() {
   const t = total(); $("save").hidden = !clips.length;
   if (!clips.length) return;
   show(join());
-  say(t < 5 ? "That is short. Add another clip for a closer match." : t > MAX ? `Got it. The first ${MAX} seconds will be used.` : "Good sample. Name it and save it.");
+  say(t < 8 ? "That's short. Add another clip for a closer, steadier match." : t > MAX ? `${grade(join())[1]} The first ${MAX} seconds will be used.` : clips.map(c => grade(c.audio)).sort((a, b) => ["Too loud.", "Noisy.", "Some noise.", "Clean."].indexOf(a[0]) - ["Too loud.", "Noisy.", "Some noise.", "Clean."].indexOf(b[0]))[0][1] + " Name it and save it.");
 }
 function join() {
   const lim = MAX * SR, out = new Float32Array(Math.min(lim, clips.reduce((n, c) => n + c.audio.length, 0))); let at = 0;
@@ -312,7 +304,7 @@ $("rec").onclick = async () => {
   let stream, ac;
   try {
     ac = new (globalThis.AudioContext || globalThis.webkitAudioContext)(); ac.resume();
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
     await ac.resume();
   } catch (e) {
     ac?.close(); $("mic").hidden = false;
@@ -327,7 +319,8 @@ $("rec").onclick = async () => {
   src.connect(tap); tap.connect(ac.destination);
   const tick = setInterval(() => {
     const s = (performance.now() - t0) / 1000; b.textContent = `Stop (${Math.floor(s)}s)`; show(roll);
-    say(s < 8 ? "Recording. Keep talking…" : "Recording. That's enough whenever you're ready."); if (s > 20) recorder?.stop();
+    let top = 0; for (let i = SR - 12000; i < SR; i++) top = Math.max(top, Math.abs(roll[i]));
+    say(top > 0.97 ? "Too loud. Move the phone back a little." : s > 3 && top < 0.03 ? "I can barely hear you. Get closer." : s < 8 ? "Recording. Keep talking…" : "Recording. That's enough whenever you're ready."); if (s > 20) recorder?.stop();
   }, 90);
   recorder = { stop() {
     recorder = null; clearInterval(tick); const rate = ac.sampleRate; tap.disconnect(); src.disconnect(); stream.getTracks().forEach(t => t.stop()); ac.close();
@@ -360,13 +353,14 @@ $("go").onclick = async () => {
   let lock = null; try { lock = await navigator.wakeLock?.request("screen"); } catch { /* screen may sleep */ }
   try {
     say("Getting the voice ready…", 0);
-    if (!v.print) { v.print = await call("encode", { audio: v.audio.slice() }); put("voices", v); }
-    const a = await call("speak", { id: v.id, print: v.print, text, temperature: +$("mood").value, steps: +$("qual").value });
+    if (!v.print || v.made2 !== 2) { const e = await call("encode", { audio: v.audio.slice() }); v.print = e.print; v.hz = e.hz; v.heard = e.audio; v.cleaned = e.cleaned; v.made2 = 2; put("voices", v); screen(); }
+    const o = await call("speak", { id: v.id, print: v.print, hz: v.hz, text, temperature: +$("mood").value, steps: +$("qual").value });
+    const a = o?.audio;
     if (!a) say("Stopped.");
     else {
       const loud = level(a, 0.13, 0.95), t = { id: Date.now(), voice: v.name, text, sec: secs(loud), blob: wav(loud) };
       fresh.unshift(t); fresh.splice(5);
-      show(loud); takeUI(); say(`Done: ${t.sec.toFixed(1)} seconds. Play it, then tap Keep if you like it.`); $("new").scrollIntoView({ behavior: "smooth", block: "start" });
+      show(loud); takeUI(); say(`Done: ${t.sec.toFixed(1)} seconds.${o.redone ? " I redid the lines that drifted." : ""} Play it, then tap Keep if you like it.`); $("new").scrollIntoView({ behavior: "smooth", block: "start" });
     }
   } catch (e) { say("That didn't work: " + e.message + ". Try again, or use a shorter script."); }
   lock?.release?.(); busy = false; $("go").disabled = false; $("go").textContent = "Make the audio";
@@ -425,7 +419,7 @@ function screen() {
   $("ask").textContent = cur ? `Type what ${cur.name} should say` : "Type what it should say";
   $("voices").replaceChildren(...voices.map(v => {
     const li = document.createElement("li"), b = document.createElement("b"), n = document.createElement("div"), r = document.createElement("div"), on = !open && v === cur;
-    b.textContent = v.name; n.className = "note"; n.textContent = `${secs(v.audio).toFixed(1)} second recording`; r.className = "row"; if (on) li.className = "on";
+    b.textContent = v.name; n.className = "note"; n.textContent = `${secs(v.audio).toFixed(1)} second recording. ${grade(v.audio)[0]}${v.cleaned ? " Noise cleaned up." : ""}`; r.className = "row"; if (on) li.className = "on";
     button(r, on ? "Using this voice" : "Use this voice", () => { if (busy || recorder) return; adding = false; pickVoice(v); say(`Using ${v.name}.`); }, on ? "" : "alt").setAttribute("aria-pressed", String(on));
     button(r, "Play recording", b => hear(v, b));
     button(r, "Delete", b => { if (!busy && !recorder) sure(b, () => dropVoice(v)); });

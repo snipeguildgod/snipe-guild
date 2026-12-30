@@ -3,6 +3,7 @@
 import * as ort from "./ort.wasm.min.mjs";
 import { SentencePieceTokenizer } from "./tokenizer.js";
 import { parseNpyFloat32 } from "./binary.js";
+import { resample, clarity, pitch, level } from "./sound.js";
 
 const MODEL = new URL("../model/", import.meta.url).href;
 const CACHE = "voice-booth-v1";
@@ -79,6 +80,18 @@ const advance = (st, out, manifest) => { for (const e of manifest) st[e.input_na
 
 // The recording becomes a small voice print. It is read in 4-second windows (2 of them overlap), because
 // doing it in one go needs about 800 MB, which phones refuse. The page runs this in a worker of its own.
+const CLEANER = "https://cdn.jsdelivr.net/npm/@lofcz/deepfilternet-web@0.1.0/dist/index.js";
+// Background noise is what ruins a clone most: the engine copies it as part of the voice. DeepFilterNet3 (MIT/Apache) takes it out.
+async function clean(audio) {
+  if (clarity(audio) >= 38) return { audio, cleaned: false };
+  try {
+    post({ type: "clean" });
+    const { DeepFilter } = await import(CLEANER), df = await DeepFilter.create(), L = df.frameLength, a = resample(audio, 24000, 48000), out = new Float32Array(Math.ceil(a.length / L) * L);
+    for (let i = 0; i < out.length; i += L) { const x = new Float32Array(L); x.set(a.subarray(i, i + L)); out.set(df.process(x), i); }
+    df.destroy();
+    return { audio: level(resample(out, 48000, 24000), 0.09, 0.95), cleaned: true };
+  } catch (e) { console.warn("noise cleanup failed: " + (e?.stack || e)); return { audio, cleaned: false }; }
+}
 async function encode(audio) {
   await base();
   totalBytes = B.files.encoder.size; loadedBytes = 0;
@@ -128,61 +141,80 @@ function chunksOf(text) {
   });
 }
 
-async function speak(text, { temperature, steps }) {
-  stop = false;
-  const list = chunksOf(text), L = B.latent_dim, D = B.conditioning_dim, SR = B.sample_rate, audio = [];
-  if (!list.length) throw new Error("Type some words first.");
-  const letters = list.reduce((a, c) => a + c.text.length, 0);
-  let lettersDone = 0;
+// Says one line. Returns null if stopped.
+async function line1(c, { temperature, steps }, tick) {
+  const L = B.latent_dim, D = B.conditioning_dim, st = { ...voice.st }, ids = tok.encodeIds(c.text), audio = [];
   const noText = T("float32", new Float32Array(0), [1, 0, D]), noSeq = T("float32", new Float32Array(0), [1, 0, L]);
-  for (const c of list) {
-    const st = { ...voice.st }, ids = tok.encodeIds(c.text);
-    let emb = (await S.text.run({ token_ids: T("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]) }))[S.text.outputNames[0]];
-    if (emb.dims.length === 2) emb = T("float32", new Float32Array(emb.data), [1, ...emb.dims]);
-    advance(st, await S.main.run({ sequence: noSeq, text_embeddings: emb, ...st }), B.flow_lm_state_manifest);
-    const maxFrames = B.cache_len - voice.used - ids.length - 2, guess = c.text.length * 0.85 + 6;
-    let cur = T("float32", new Float32Array(L).fill(NaN), [1, 1, L]), end = -1, pending = [], dec = freshState(B.mimi_state_manifest);
-    for (let f = 0; f < maxFrames; f++) {
-      if (stop) return null;
-      const out = await S.main.run({ sequence: cur, text_embeddings: noText, ...st });
-      if (end < 0 && out.eos_logit.data[0] > -4) end = f;
-      const last = (end >= 0 && f >= end + c.after) || f === maxFrames - 1;
-      const x = new Float32Array(L), sd = Math.sqrt(temperature);
-      for (let i = 0; i < L; i++) x[i] = Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random()) * sd;
-      for (let k = 0; k < steps; k++) {
-        const dir = (await S.flow.run({ c: out.conditioning, s: T("float32", new Float32Array([k / steps]), [1, 1]), t: T("float32", new Float32Array([(k + 1) / steps]), [1, 1]), x: T("float32", x.slice(), [1, L]) })).flow_dir.data;
-        for (let i = 0; i < L; i++) x[i] += dir[i] / steps;
-      }
-      cur = T("float32", x, [1, 1, L]);
-      advance(st, out, B.flow_lm_state_manifest);
-      pending.push(x);
-      if (last || pending.length === 12) {
-        const lat = new Float32Array(pending.length * L);
-        pending.forEach((p, i) => lat.set(p, i * L));
-        const d = await S.decoder.run({ latent: T("float32", lat, [1, pending.length, L]), ...dec });
-        advance(dec, d, B.mimi_state_manifest);
-        audio.push(new Float32Array(d[S.decoder.outputNames[0]].data));
-        pending = [];
-        post({ type: "speak", part: Math.min(0.99, (lettersDone + c.text.length * Math.min(0.97, f / guess)) / letters) });
-        await new Promise(r => setTimeout(r));
-      }
-      if (last) break;
+  let emb = (await S.text.run({ token_ids: T("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]) }))[S.text.outputNames[0]];
+  if (emb.dims.length === 2) emb = T("float32", new Float32Array(emb.data), [1, ...emb.dims]);
+  advance(st, await S.main.run({ sequence: noSeq, text_embeddings: emb, ...st }), B.flow_lm_state_manifest);
+  const maxFrames = Math.min(B.cache_len - voice.used - ids.length - 2, Math.ceil(c.text.length * 1.3 + 25)), guess = c.text.length * 0.85 + 6;
+  let cur = T("float32", new Float32Array(L).fill(NaN), [1, 1, L]), end = -1, pending = [], dec = freshState(B.mimi_state_manifest);
+  for (let f = 0; f < maxFrames; f++) {
+    if (stop) return null;
+    const out = await S.main.run({ sequence: cur, text_embeddings: noText, ...st });
+    if (end < 0 && out.eos_logit.data[0] > -4) end = f;
+    const last = (end >= 0 && f >= end + c.after) || f === maxFrames - 1;
+    const x = new Float32Array(L), sd = Math.sqrt(temperature);
+    for (let i = 0; i < L; i++) { let z; do z = Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random()); while (Math.abs(z) > 2.5); x[i] = z * sd; } // no wild draws: they are heard as glitches
+    for (let k = 0; k < steps; k++) {
+      const dir = (await S.flow.run({ c: out.conditioning, s: T("float32", new Float32Array([k / steps]), [1, 1]), t: T("float32", new Float32Array([(k + 1) / steps]), [1, 1]), x: T("float32", x.slice(), [1, L]) })).flow_dir.data;
+      for (let i = 0; i < L; i++) x[i] += dir[i] / steps;
     }
-    lettersDone += c.text.length;
-    if (c !== list[list.length - 1]) audio.push(new Float32Array(Math.round(c.gap * SR)));
+    cur = T("float32", x, [1, 1, L]);
+    advance(st, out, B.flow_lm_state_manifest);
+    pending.push(x);
+    if (last || pending.length === 12) {
+      const lat = new Float32Array(pending.length * L);
+      pending.forEach((p, i) => lat.set(p, i * L));
+      const d = await S.decoder.run({ latent: T("float32", lat, [1, pending.length, L]), ...dec });
+      advance(dec, d, B.mimi_state_manifest);
+      audio.push(new Float32Array(d[S.decoder.outputNames[0]].data));
+      pending = [];
+      tick(Math.min(0.97, f / guess));
+      await new Promise(r => setTimeout(r));
+    }
+    if (last) break;
   }
-  const all = new Float32Array(audio.reduce((a, b) => a + b.length, 0));
-  let at = 0;
-  for (const a of audio) { all.set(a, at); at += a.length; }
-  return all;
+  return { audio: join(audio), ended: end >= 0 };
+}
+function join(list) { const all = new Float32Array(list.reduce((n, a) => n + a.length, 0)); let at = 0; for (const a of list) { all.set(a, at); at += a.length; } return all; }
+// How wrong a line sounds: pitch away from the speaker's own, odd speed, or never finishing. Under 1 is fine.
+function fault(t, text, hz) {
+  const p = pitch(t.audio), off = hz && p ? Math.abs(12 * Math.log2(p / hz)) : hz ? 2 : 0, rate = text.length / (t.audio.length / B.sample_rate);
+  const odd = text.length < 15 ? 0 : rate < 9 ? (9 - rate) / 2 : rate > 24 ? (rate - 24) / 3 : 0;
+  return Math.max(0, off / 2) + odd + (t.ended ? 0 : 3);
+}
+async function speak(text, p) {
+  stop = false;
+  const list = chunksOf(text), audio = [], letters = list.reduce((a, c) => a + c.text.length, 0);
+  if (!list.length) throw new Error("Type some words first.");
+  let done = 0, redone = 0;
+  for (const c of list) {
+    let best = null;
+    for (let go = 0; go < (p.tries || 3); go++) {
+      const t = await line1(c, p, f => post({ type: "speak", again: go > 0, part: Math.min(0.99, (done + c.text.length * f) / letters) }));
+      if (!t) return null;
+      t.bad = fault(t, c.text, p.hz);
+      if (!best || t.bad < best.bad) best = t;
+      if (best.bad < 1) break;
+      redone++;
+    }
+    done += c.text.length;
+    const a = level(best.audio, 0.13, 0.95), n = Math.min(240, a.length >> 1); // same loudness on every line, soft edges
+    for (let i = 0; i < n; i++) { a[i] *= i / n; a[a.length - 1 - i] *= i / n; }
+    audio.push(a);
+    if (c !== list[list.length - 1]) audio.push(new Float32Array(Math.round(c.gap * B.sample_rate)));
+  }
+  return { audio: join(audio), redone, lines: list.length };
 }
 
-const jobs = { init, encode: p => encode(p.audio), async speak(p) { await useVoice(p.id, p.print); return speak(p.text, p); } };
+const jobs = { init, async encode(p) { const c = await clean(p.audio); return { print: await encode(c.audio), hz: pitch(c.audio), audio: c.audio, cleaned: c.cleaned }; }, async speak(p) { await useVoice(p.id, p.print); return speak(p.text, p); } };
 let line = Promise.resolve();
 self.onmessage = ({ data: { id, job, payload } }) => {
   if (job === "stop") { stop = true; return; }
   line = line.then(async () => {
-    try { const r = await jobs[job](payload); post({ id, ok: r ?? null }, r?.buffer ? [r.buffer] : []); }
+    try { const r = await jobs[job](payload); post({ id, ok: r ?? null }, [r?.audio?.buffer, r?.print?.buffer].filter(Boolean)); }
     catch (e) { post({ id, error: typeof e === "number" ? "this phone ran out of memory" : String(e?.message || e) }); }
   });
 };

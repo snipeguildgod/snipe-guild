@@ -26,7 +26,7 @@ export function pitch(src, sr = 24000) {
   const h = 3, a = new Float32Array(Math.floor(src.length / h)); sr /= h;
   for (let i = 0; i < a.length; i++) a[i] = (src[i * h] + src[i * h + 1] + src[i * h + 2]) / h;
   const W = Math.round(sr * 0.05), lo = Math.floor(sr / 400), hi = Math.floor(sr / 65), got = []; let all = 0;
-  for (const x of a) all += x * x;
+  for (let i = 0; i < a.length; i++) all += a[i] * a[i];
   all = Math.sqrt(all / a.length) * 0.6;
   for (let i = 0; i + W < a.length; i += Math.round(sr * 0.025)) {
     let e = 0; for (let k = 0; k < W; k++) e += a[i + k] ** 2;
@@ -40,7 +40,7 @@ export function pitch(src, sr = 24000) {
 }
 export function level(a, rms, ceil) {
   let s = 0, p = 0, n = 0;
-  for (const x of a) { const v = Math.abs(x); if (v > 0.004) { s += x * x; n++; } if (v > p) p = v; }
+  for (let i = 0; i < a.length; i++) { const x = a[i], v = Math.abs(x); if (v > 0.004) { s += x * x; n++; } if (v > p) p = v; }
   if (!n) return a;
   const g = Math.min(rms / Math.sqrt(s / n), ceil / p);
   return a.map(x => x * g);

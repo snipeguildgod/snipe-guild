@@ -17,6 +17,9 @@ const BYTE_RE = /^<0x([0-9A-Fa-f]{2})>$/;
 const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
 const utf8Encoder = new TextEncoder();
 
+// Reads one number and leaves the position after it in `next`. Deliberately not `[value, next] = ...`:
+// some iPhone versions of Safari miscompile array unpacking in busy loops ("{} is not iterable").
+let next = 0;
 function readVarint(bytes, pos) {
     let shift = 0;
     let result = 0;
@@ -27,7 +30,8 @@ function readVarint(bytes, pos) {
         if ((b & 0x80) === 0) break;
         shift += 7;
     }
-    return [result, i];
+    next = i;
+    return result;
 }
 
 // Parse the SentencePiece ModelProto `pieces` (field 1). Each piece is a
@@ -39,13 +43,13 @@ function parseModelProto(bytes) {
 
     while (i < bytes.length) {
         let tag;
-        [tag, i] = readVarint(bytes, i);
+        tag = readVarint(bytes, i); i = next;
         const field = tag >>> 3;
         const wire = tag & 7;
 
         if (wire === 2) {
             let len;
-            [len, i] = readVarint(bytes, i);
+            len = readVarint(bytes, i); i = next;
             const end = i + len;
             if (field === 1) {
                 let j = i;
@@ -53,12 +57,12 @@ function parseModelProto(bytes) {
                 let score = 0;
                 while (j < end) {
                     let ptag;
-                    [ptag, j] = readVarint(bytes, j);
+                    ptag = readVarint(bytes, j); j = next;
                     const pf = ptag >>> 3;
                     const pw = ptag & 7;
                     if (pw === 2) {
                         let plen;
-                        [plen, j] = readVarint(bytes, j);
+                        plen = readVarint(bytes, j); j = next;
                         if (pf === 1) piece = bytes.subarray(j, j + plen);
                         j += plen;
                     } else if (pw === 5) {
@@ -67,14 +71,14 @@ function parseModelProto(bytes) {
                     } else if (pw === 1) {
                         j += 8;
                     } else if (pw === 0) {
-                        [, j] = readVarint(bytes, j);
+                        readVarint(bytes, j); j = next;
                     }
                 }
                 pieces.push({ piece, score });
             }
             i = end;
         } else if (wire === 0) {
-            [, i] = readVarint(bytes, i);
+            readVarint(bytes, i); i = next;
         } else if (wire === 5) {
             i += 4;
         } else if (wire === 1) {
@@ -173,7 +177,8 @@ export class SentencePieceTokenizer {
         segments.reverse();
 
         const ids = [];
-        for (const seg of segments) {
+        for (let n = 0; n < segments.length; n++) {
+            const seg = segments[n];
             if (seg.id >= 0) {
                 ids.push(seg.id);
             } else {
@@ -190,7 +195,8 @@ export class SentencePieceTokenizer {
     decodeIds(ids) {
         // Concatenate raw bytes so multibyte byte-fallback chars decode together.
         const out = [];
-        for (const id of ids) {
+        for (let n = 0; n < ids.length; n++) {
+            const id = ids[n];
             const piece = this.idToPiece[id];
             if (piece === undefined) continue;
             const m = BYTE_RE.exec(piece);

@@ -114,7 +114,7 @@ footer{padding:26px 0 40px}footer .in>*+*{margin-top:10px}
 </div></footer>
 
 <script type="module">
-import { resample, clarity, level } from "./engine/sound.js?v=3";
+import { resample, clarity, level } from "./engine/sound.js?v=4";
 const web = !globalThis.claude; // true when this runs as an ordinary website instead of inside Claude
 const $ = id => document.getElementById(id), SR = 24000, MAX = 15;
 const say = (t, p) => { $("stat").textContent = t; $("bar").hidden = p == null; if (p != null) $("bar").firstChild.style.width = Math.round(p * 100) + "%"; };
@@ -180,11 +180,16 @@ async function cloudDrop(v) {
 
 /* ---------- engine ---------- */
 let seq = 0; const crew = {};
-function call(job, payload) {
+// If the browser itself trips over the engine code, a fresh worker usually gets through, so try once more before giving up.
+async function call(job, payload) {
+  try { return await send(job, payload); }
+  catch (e) { if (!e.broke) throw e; say("The voice engine tripped. Restarting it…", 0); return send(job, payload); }
+}
+function send(job, payload) {
   // Learning a voice gets its own short-lived worker, so its memory is handed back before speaking starts.
   const who = job === "encode" ? "learn" : "speak", wait = {};
   const c = crew[who] ||= (() => {
-    const w = new Worker(new URL("./engine/worker.js?v=3", document.baseURI), { type: "module" }), me = { w, wait };
+    const w = new Worker(new URL("./engine/worker.js?v=4", document.baseURI), { type: "module" }), me = { w, wait };
     const quit = msg => { for (const k in wait) { wait[k][1](new Error(msg)); delete wait[k]; } w.terminate(); delete crew[who]; };
     me.quit = quit;
     w.onmessage = ({ data: m }) => {
@@ -192,7 +197,7 @@ function call(job, payload) {
       else if (m.type === "clean") say("Cleaning up background noise…", 0.05);
       else if (m.type === "learn") say("Learning the voice…", m.part);
       else if (m.type === "speak") say(m.again ? "That line drifted, so I'm redoing it…" : "Making your audio. Keep this page open.", m.part);
-      else if (wait[m.id]) { const [ok, no] = wait[m.id]; delete wait[m.id]; m.error ? no(new Error(m.error)) : ok(m.ok); if (who === "learn") quit("done"); }
+      else if (wait[m.id]) { const [ok, no] = wait[m.id]; delete wait[m.id]; m.error ? no(Object.assign(new Error(m.error), { broke: m.broke })) : ok(m.ok); if (m.broke && who !== "learn") quit("restarting"); if (who === "learn") quit("done"); }
     };
     w.onerror = e => { e.preventDefault?.(); quit(e.message || "the voice engine could not start"); };
     return me;
@@ -263,7 +268,7 @@ const secs = a => a.length / SR;
 
 /* ---------- add a voice ---------- */
 function grade(a) {
-  let hot = 0; for (const x of a) if (Math.abs(x) > 0.985) hot++;
+  let hot = 0; for (let i = 0; i < a.length; i++) if (Math.abs(a[i]) > 0.985) hot++;
   const c = clarity(a);
   if (hot > a.length * 0.0005) return ["Too loud.", "It's distorting. Hold the phone a bit farther away and record again."];
   if (c < 24) return ["Noisy.", "There's a lot of background noise. I'll clean it, but a quieter spot will sound much better."];

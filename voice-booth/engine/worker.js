@@ -1,9 +1,10 @@
 // Voice engine: Kyutai Pocket TTS (CC BY 4.0, INT8 ONNX export by KevinAHM) on onnxruntime-web.
+// Hot loops use plain indexes, not for-of or [a, b] = ..., which some iPhone versions of Safari miscompile.
 // Adapted from pocket-tts-js (MIT, (c) 2026 vlapky). Everything runs on the viewer's device.
-import * as ort from "./ort.wasm.min.mjs";
-import { SentencePieceTokenizer } from "./tokenizer.js";
-import { parseNpyFloat32 } from "./binary.js";
-import { resample, clarity, pitch, level } from "./sound.js";
+import * as ort from "./ort.wasm.min.mjs?v=4";
+import { SentencePieceTokenizer } from "./tokenizer.js?v=4";
+import { parseNpyFloat32 } from "./binary.js?v=4";
+import { resample, clarity, pitch, level } from "./sound.js?v=4";
 
 const MODEL = new URL("../model/", import.meta.url).href;
 const CACHE = "voice-booth-v1";
@@ -67,7 +68,8 @@ const init = () => ready ||= (async () => {
 
 function freshState(manifest) {
   const st = {};
-  for (const e of manifest) {
+  for (let i = 0; i < manifest.length; i++) {
+    const e = manifest[i];
     const n = e.shape.reduce((a, b) => a * b, 1);
     const d = e.dtype === "int64" ? new BigInt64Array(n) : e.dtype === "bool" ? new Uint8Array(n) : new Float32Array(n);
     if (e.dtype === "float32" && e.fill === "nan") d.fill(NaN);
@@ -76,7 +78,7 @@ function freshState(manifest) {
   }
   return st;
 }
-const advance = (st, out, manifest) => { for (const e of manifest) st[e.input_name] = out[e.output_name]; };
+const advance = (st, out, manifest) => { for (let i = 0; i < manifest.length; i++) st[manifest[i].input_name] = out[manifest[i].output_name]; };
 
 // The recording becomes a small voice print. It is read in 4-second windows (2 of them overlap), because
 // doing it in one go needs about 800 MB, which phones refuse. The page runs this in a worker of its own.
@@ -178,7 +180,7 @@ async function line1(c, { temperature, steps }, tick) {
   }
   return { audio: join(audio), ended: end >= 0 };
 }
-function join(list) { const all = new Float32Array(list.reduce((n, a) => n + a.length, 0)); let at = 0; for (const a of list) { all.set(a, at); at += a.length; } return all; }
+function join(list) { const all = new Float32Array(list.reduce((n, a) => n + a.length, 0)); let at = 0; for (let i = 0; i < list.length; i++) { all.set(list[i], at); at += list[i].length; } return all; }
 // How wrong a line sounds: pitch away from the speaker's own, odd speed, or never finishing. Under 1 is fine.
 function fault(t, text, hz) {
   const p = pitch(t.audio), off = hz && p ? Math.abs(12 * Math.log2(p / hz)) : hz ? 2 : 0, rate = text.length / (t.audio.length / B.sample_rate);
@@ -215,6 +217,6 @@ self.onmessage = ({ data: { id, job, payload } }) => {
   if (job === "stop") { stop = true; return; }
   line = line.then(async () => {
     try { const r = await jobs[job](payload); post({ id, ok: r ?? null }, [r?.audio?.buffer, r?.print?.buffer].filter(Boolean)); }
-    catch (e) { post({ id, error: typeof e === "number" ? "this phone ran out of memory" : String(e?.message || e) }); }
+    catch (e) { console.error("voice engine, " + job + ": " + (e?.stack || e)); post({ id, broke: e instanceof TypeError, error: typeof e === "number" ? "this phone ran out of memory" : String(e?.message || e) }); }
   });
 };
